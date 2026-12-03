@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trích xuất thông tin Văn bản đến từ PDF</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
+  <style>
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    .drop-zone--over { border-color: #2563eb; background-color: #eff6ff; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="bg-blue-700 text-white shadow-md">
+    <div class="max-w-7xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <i class="fa-solid fa-file-pdf text-2xl"></i>
+        <div>
+          <h1 class="text-lg md:text-xl font-bold tracking-tight">TRÍCH XUẤT THÔNG TIN VĂN BẢN ĐẾN (PDF)</h1>
+          <p class="text-xs text-blue-100">Tự động lưu trình duyệt &bull; Bóc tách AI (Gemini) &bull; Đồng bộ Google Sheets & Excel</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="toggleConfigModal()" class="bg-blue-800 hover:bg-blue-900 text-white text-xs md:text-sm px-3.5 py-2 rounded-lg border border-blue-500 flex items-center gap-2 transition">
+          <i class="fa-solid fa-gear text-amber-300"></i>
+          <span id="configStatusText">Cấu hình API & Google Sheets</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    
+    <!-- Left Column: Upload & Preview -->
+    <div class="lg:col-span-4 flex flex-col gap-4">
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+        <h2 class="font-semibold text-slate-700 mb-3 flex items-center gap-2">
+          <i class="fa-solid fa-cloud-arrow-up text-blue-600"></i> 1. Tải file PDF văn bản đến
+        </h2>
+
+        <div id="dropZone" class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer hover:border-blue-500 hover:bg-slate-50 transition">
+          <input type="file" id="pdfInput" accept="application/pdf" class="hidden" multiple>
+          <i class="fa-regular fa-file-pdf text-4xl text-red-500 mb-2"></i>
+          <p class="text-sm font-medium text-slate-700">Kéo thả file PDF vào đây hoặc <span class="text-blue-600 underline">chọn file</span></p>
+          <p class="text-xs text-slate-400 mt-1">Hỗ trợ chọn nhiều file PDF cùng lúc</p>
+        </div>
+
+        <div id="fileQueue" class="mt-4 space-y-2 max-h-48 overflow-y-auto"></div>
+
+        <div class="mt-4 flex flex-wrap gap-2">
+          <button id="btnProcessAll" onclick="processAllFiles()" disabled class="flex-1 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white font-medium py-2.5 px-4 rounded-lg text-sm flex items-center justify-center gap-2 transition">
+            <i class="fa-solid fa-wand-magic-sparkles"></i> Trích xuất thông tin
+          </button>
+          <button onclick="clearQueue()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium py-2.5 px-3 rounded-lg text-sm transition" title="Xóa danh sách file chờ">
+            <i class="fa-solid fa-trash-can"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Raw Text / Log Box -->
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 flex-1 flex flex-col">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="font-semibold text-sm text-slate-700 flex items-center gap-2">
+            <i class="fa-solid fa-align-left text-slate-500"></i> Nội dung thô đọc từ PDF
+          </h3>
+          <span id="extractModeBadge" class="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600">Sẵn sàng</span>
+        </div>
+        <textarea id="rawTextPreview" readonly placeholder="Nội dung text đọc được từ file PDF sẽ hiển thị ở đây để bạn đối chiếu..." class="w-full flex-1 min-h-[180px] text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg p-3 text-slate-600 focus:outline-none resize-none"></textarea>
+      </div>
+    </div>
+
+    <!-- Right Column: Extracted Table -->
+    <div class="lg:col-span-8 flex flex-col gap-4">
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 flex-1 flex flex-col">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div class="flex items-center gap-2">
+            <h2 class="font-semibold text-slate-700 flex items-center gap-2">
+              <i class="fa-solid fa-table-list text-emerald-600"></i> 2. Sổ văn bản đến
+              <span id="rowCountBadge" class="text-xs bg-emerald-100 text-emerald-700 font-bold px-2 py-0.5 rounded-full">0</span>
+            </h2>
+            <span id="autoSaveStatus" class="text-[11px] text-slate-400 hidden sm:inline">
+              <i class="fa-solid fa-cloud-check text-emerald-500"></i> Đã lưu tự động trên máy
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="addManualRow()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-1.5 transition">
+              <i class="fa-solid fa-plus"></i> Thêm dòng
+            </button>
+            <button id="btnSyncSheets" onclick="syncToGoogleSheets()" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-1.5 shadow-sm transition">
+              <i class="fa-solid fa-table"></i> Lưu vào Google Sheets
+            </button>
+            <button onclick="exportToExcel()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-1.5 shadow-sm transition">
+              <i class="fa-solid fa-file-excel"></i> Xuất Excel
+            </button>
+            <button onclick="clearAllRecords()" class="bg-red-50 hover:bg-red-100 text-red-600 text-xs font-medium px-2.5 py-2 rounded-lg flex items-center gap-1 transition" title="Xóa toàn bộ bảng">
+              <i class="fa-solid fa-broom"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-lg flex-1">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold">
+                <th class="p-2.5 w-10 text-center">STT</th>
+                <th class="p-2.5 min-w-[120px]">Số / Ký hiệu</th>
+                <th class="p-2.5 min-w-[100px]">Ngày ban hành</th>
+                <th class="p-2.5 min-w-[150px]">Cơ quan ban hành</th>
+                <th class="p-2.5 min-w-[100px]">Loại VB</th>
+                <th class="p-2.5 min-w-[220px]">Trích yếu nội dung</th>
+                <th class="p-2.5 min-w-[130px]">Người ký</th>
+                <th class="p-2.5 min-w-[130px]">Nơi nhận / Xử lý</th>
+                <th class="p-2.5 w-10 text-center">Xóa</th>
+              </tr>
+            </thead>
+            <tbody id="resultTableBody" class="divide-y divide-slate-200">
+              <tr id="emptyRow">
+                <td colspan="9" class="p-8 text-center text-slate-400">
+                  Chưa có dữ liệu văn bản đến. Hãy tải file PDF lên và nhấn <strong>Trích xuất thông tin</strong>.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 mt-2 text-[11px] text-slate-400">
+          <span><i class="fa-solid fa-circle-info"></i> Dữ liệu tự động lưu trên trình duyệt của bạn. Nhấn trực tiếp vào từng ô để sửa trước khi lưu Google Sheets / xuất Excel.</span>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Config Modal (Gemini API + Google Sheets Web App URL) -->
+  <div id="configModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-xl max-w-lg w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+        <h3 class="font-bold text-slate-800 text-base flex items-center gap-2">
+          <i class="fa-solid fa-sliders text-blue-600"></i> Cấu hình hệ thống
+        </h3>
+        <button onclick="toggleConfigModal()" class="text-slate-400 hover:text-slate-600">
+          <i class="fa-solid fa-xmark text-lg"></i>
+        </button>
+      </div>
+
+      <!-- Section 1: Gemini API -->
+      <div class="mb-5">
+        <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+          1. Google Gemini API Key (Đọc PDF & Scan thông minh)
+        </label>
+        <p class="text-xs text-slate-500 mb-2 leading-relaxed">
+          Lấy miễn phí tại <a href="https://aistudio.google.com/apikey" target="_blank" class="text-blue-600 underline">Google AI Studio</a>. Key chỉ lưu trong trình duyệt của bạn.
+        </p>
+        <input type="password" id="geminiApiKeyInput" placeholder="AIzaSy..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mb-2 focus:outline-none focus:border-blue-500">
+        <select id="geminiModelSelect" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white">
+          <option value="gemini-2.5-flash">gemini-2.5-flash (Khuyên dùng - Nhanh & Đọc PDF tốt)</option>
+          <option value="gemini-2.5-pro">gemini-2.5-pro (Độ chính xác cao cho văn bản phức tạp)</option>
+        </select>
+      </div>
+
+      <!-- Section 2: Google Sheets Web App URL -->
+      <div class="mb-5 pt-4 border-t border-slate-100">
+        <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+          2. Google Apps Script Web App URL (Đồng bộ Google Sheets)
+        </label>
+        <p class="text-xs text-slate-500 mb-2 leading-relaxed">
+          Dán đường dẫn Web App (dạng <code>https://script.google.com/macros/s/.../exec</code>) để đẩy dữ liệu từ bảng này thẳng vào Google Sheets.
+        </p>
+        <input type="url" id="sheetsUrlInput" placeholder="https://script.google.com/macros/s/..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-blue-500">
+      </div>
+
+      <div class="flex justify-between items-center pt-2">
+        <button onclick="clearConfig()" class="px-3 py-2 text-xs text-red-600 hover:bg-red-50 rounded-lg">Xóa cấu hình</button>
+        <div class="flex gap-2">
+          <button onclick="toggleConfigModal()" class="px-3 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-lg">Đóng</button>
+          <button onclick="saveConfig()" class="px-4 py-2 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg">Lưu cấu hình</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <footer class="bg-white border-t border-slate-200 py-3 text-center text-xs text-slate-500">
+    Công cụ trích xuất thông tin Văn bản đến từ PDF &bull; GitHub Pages Ready
+  </footer>
+
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const STORAGE_KEY_RECORDS = 'vb_den_records_v1';
+    const STORAGE_KEY_API = 'gemini_api_key';
+    const STORAGE_KEY_MODEL = 'gemini_model';
+    const STORAGE_KEY_SHEETS = 'sheets_webapp_url';
+
+    let selectedFiles = [];
+    let extractedRecords = [];
+
+    // Khởi tạo dữ liệu từ LocalStorage khi mở trang
+    function initApp() {
+      try {
+        const savedData = localStorage.getItem(STORAGE_KEY_RECORDS);
+        if (savedData) {
+          extractedRecords = JSON.parse(savedData);
+        }
+      } catch (e) {
+        console.error('Lỗi đọc dữ liệu đã lưu:', e);
+        extractedRecords = [];
+      }
+      renderTable();
+      updateConfigStatus();
+    }
+
+    function persistRecords() {
+      try {
+        localStorage.setItem(STORAGE_KEY_RECORDS, JSON.stringify(extractedRecords));
+        const statusEl = document.getElementById('autoSaveStatus');
+        statusEl.innerHTML = '<i class="fa-solid fa-check text-emerald-500"></i> Vừa tự động lưu';
+        setTimeout(() => {
+          statusEl.innerHTML = '<i class="fa-solid fa-cloud-check text-emerald-500"></i> Đã lưu tự động trên máy';
+        }, 1500);
+      } catch (e) {
+        console.error('Lỗi lưu localStorage:', e);
+      }
+    }
+
+    function updateConfigStatus() {
+      const apiKey = localStorage.getItem(STORAGE_KEY_API) || '';
+      const sheetsUrl = localStorage.getItem(STORAGE_KEY_SHEETS) || '';
+      const savedModel = localStorage.getItem(STORAGE_KEY_MODEL) || 'gemini-2.5-flash';
+
+      document.getElementById('geminiApiKeyInput').value = apiKey;
+      document.getElementById('geminiModelSelect').value = savedModel;
+      document.getElementById('sheetsUrlInput').value = sheetsUrl;
+
+      const statusText = document.getElementById('configStatusText');
+      if (apiKey && sheetsUrl) {
+        statusText.innerHTML = 'AI + Google Sheets <i class="fa-solid fa-circle-check text-emerald-400 ml-1"></i>';
+      } else if (apiKey) {
+        statusText.innerHTML = 'Đã nối Gemini AI <i class="fa-solid fa-circle-check text-emerald-400 ml-1"></i>';
+      } else if (sheetsUrl) {
+        statusText.innerHTML = 'Đã nối Google Sheets <i class="fa-solid fa-circle-check text-emerald-400 ml-1"></i>';
+      } else {
+        statusText.textContent = 'Cấu hình API & Google Sheets';
+      }
+    }
+
+    function toggleConfigModal() {
+      const modal = document.getElementById('configModal');
+      modal.classList.toggle('hidden');
+      modal.classList.toggle('flex');
+    }
+
+    function saveConfig() {
+      const apiKey = document.getElementById('geminiApiKeyInput').value.trim();
+      const model = document.getElementById('geminiModelSelect').value;
+      const sheetsUrl = document.getElementById('sheetsUrlInput').value.trim();
+
+      if (apiKey) localStorage.setItem(STORAGE_KEY_API, apiKey);
+      else localStorage.removeItem(STORAGE_KEY_API);
+
+      localStorage.setItem(STORAGE_KEY_MODEL, model);
+
+      if (sheetsUrl) localStorage.setItem(STORAGE_KEY_SHEETS, sheetsUrl);
+      else localStorage.removeItem(STORAGE_KEY_SHEETS);
+
+      updateConfigStatus();
+      toggleConfigModal();
+    }
+
+    function clearConfig() {
+      localStorage.removeItem(STORAGE_KEY_API);
+      localStorage.removeItem(STORAGE_KEY_SHEETS);
+      document.getElementById('geminiApiKeyInput').value = '';
+      document.getElementById('sheetsUrlInput').value = '';
+      updateConfigStatus();
+      toggleConfigModal();
+    }
+
+    // Kéo thả & chọn file
+    const dropZone = document.getElementById('dropZone');
+    const pdfInput = document.getElementById('pdfInput');
+
+    dropZone.addEventListener('click', () => pdfInput.click());
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('drop-zone--over');
+    });
+    ['dragleave', 'dragend'].forEach(type => {
+      dropZone.addEventListener(type, () => dropZone.classList.remove('drop-zone--over'));
+    });
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('drop-zone--over');
+      if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+    });
+    pdfInput.addEventListener('change', (e) => {
+      if (e.target.files.length) handleFiles(e.target.files);
+    });
+
+    function handleFiles(files) {
+      for (const file of files) {
+        if (file.type === 'application/pdf') {
+          selectedFiles.push({ file, status: 'pending' });
+        }
+      }
+      renderFileQueue();
+    }
+
+    function renderFileQueue() {
+      const container = document.getElementById('fileQueue');
+      const btn = document.getElementById('btnProcessAll');
+      btn.disabled = selectedFiles.length === 0;
+
+      if (selectedFiles.length === 0) {
+        container.innerHTML = '';
+        return;
+      }
+
+      container.innerHTML = selectedFiles.map((item, idx) => {
+        let badge = '<span class="text-slate-400 text-[11px]">Chờ xử lý</span>';
+        if (item.status === 'processing') badge = '<span class="text-blue-600 text-[11px]"><i class="fa-solid fa-spinner fa-spin"></i> Đang đọc...</span>';
+        if (item.status === 'done') badge = '<span class="text-emerald-600 text-[11px]"><i class="fa-solid fa-check"></i> Hoàn tất</span>';
+        if (item.status === 'error') badge = '<span class="text-red-600 text-[11px]"><i class="fa-solid fa-triangle-exclamation"></i> Lỗi</span>';
+
+        return `
+          <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs">
+            <div class="flex items-center gap-2 truncate pr-2">
+              <i class="fa-solid fa-file-pdf text-red-500"></i>
+              <span class="truncate font-medium text-slate-700">${item.file.name}</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${badge}
+              <button onclick="removeFile(${idx})" class="text-slate-400 hover:text-red-500"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function removeFile(idx) {
+      selectedFiles.splice(idx, 1);
+      renderFileQueue();
+    }
+
+    function clearQueue() {
+      selectedFiles = [];
+      pdfInput.value = '';
+      renderFileQueue();
+    }
+
+    async function extractTextFromPDF(file) {
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      let fullText = '';
+      const maxPages = Math.min(pdf.numPages, 3);
+      for (let i = 1; i <= maxPages; i++) {
+        const page = await pdf.getPage(i);
+        const textContent = await page.getTextContent();
+        const pageText = textContent.items.map(item => item.str).join(' ');
+        fullText += `--- Trang ${i} ---\n${pageText}\n\n`;
+      }
+      return fullText;
+    }
+
+    function fileToBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function parseWithGemini(file, apiKey, model) {
+      const base64Data = await fileToBase64(file);
+      const prompt = `Bạn là chuyên viên văn thư lưu trữ hành chính Việt Nam. Hãy đọc file PDF đính kèm và trích xuất thông tin VĂN BẢN ĐẾN thành 1 đối tượng JSON duy nhất với đúng các khóa (key) sau (không giải thích thêm, chỉ trả về JSON hợp lệ):
+{
+  "so_ky_hieu": "Số và ký hiệu văn bản (ví dụ: 123/SGDĐT-VP)",
+  "ngay_ban_hanh": "Ngày tháng năm ban hành (định dạng DD/MM/YYYY)",
+  "co_quan_ban_hanh": "Tên cơ quan, đơn vị ban hành văn bản",
+  "loai_van_ban": "Tên loại văn bản (Công văn, Quyết định, Thông báo, Kế hoạch, Tờ trình, Giấy mời...)",
+  "trich_yeu": "Trích yếu nội dung ngắn gọn, đầy đủ ý chính của văn bản",
+  "nguoi_ky": "Họ tên người ký (kèm chức vụ nếu có)",
+  "noi_nhan": "Nơi nhận hoặc bộ phận được giao xử lý"
+}
+Nếu trường nào không tìm thấy trong văn bản, hãy để chuỗi rỗng "".`;
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: 'application/pdf', data: base64Data } }
+            ]
+          }],
+          generationConfig: {
+            response_mime_type: 'application/json',
+            temperature: 0.1
+          }
+        })
+      });
+
+      if (!response.ok) {
+        const err = await response.json();
+        throw new Error(err.error?.message || 'Lỗi gọi Gemini API');
+      }
+
+      const data = await response.json();
+      const rawJson = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+      return JSON.parse(rawJson);
+    }
+
+    function parseWithRegex(text, fileName) {
+      const clean = text.replace(/\s+/g, ' ').trim();
+      const soMatch = clean.match(/Số\s*[:\.]?\s*([0-9]+\s*\/[A-ZĐÀ-Ỹ0-9\-\.]+)/i);
+      const so_ky_hieu = soMatch ? soMatch[1].replace(/\s+/g, '') : '';
+
+      const ngayMatch = clean.match(/ngày\s+(\d{1,2})\s+tháng\s+(\d{1,2})\s+năm\s+(\d{4})/i);
+      const ngay_ban_hanh = ngayMatch
+        ? `${ngayMatch[1].padStart(2, '0')}/${ngayMatch[2].padStart(2, '0')}/${ngayMatch[3]}`
+        : '';
+
+      const loaiMatch = clean.match(/\b(QUYẾT ĐỊNH|THÔNG BÁO|KẾ HOẠCH|TỜ TRÌNH|BÁO CÁO|GIẤY MỜI|CÔNG VĂN|HƯỚNG DẪN|CHƯƠNG TRÌNH)\b/);
+      const loai_van_ban = loaiMatch ? loaiMatch[1] : 'Công văn';
+
+      const vvMatch = clean.match(/(V\/v|Về việc)\s+([^\.]{10,200})/i);
+      const trich_yeu = vvMatch ? `${vvMatch[1]} ${vvMatch[2].trim()}` : fileName.replace(/\.pdf$/i, '');
+
+      let co_quan_ban_hanh = '';
+      if (soMatch) {
+        const beforeSo = clean.slice(Math.max(0, soMatch.index - 120), soMatch.index);
+        const upperWords = beforeSo.match(/([A-ZĐÀ-Ỹ\s]{8,80})/g);
+        if (upperWords && upperWords.length) {
+          co_quan_ban_hanh = upperWords[upperWords.length - 1].trim();
+        }
+      }
+
+      return {
+        so_ky_hieu,
+        ngay_ban_hanh,
+        co_quan_ban_hanh,
+        loai_van_ban,
+        trich_yeu,
+        nguoi_ky: '',
+        noi_nhan: ''
+      };
+    }
+
+    async function processAllFiles() {
+      const apiKey = localStorage.getItem(STORAGE_KEY_API)?.trim();
+      const model = localStorage.getItem(STORAGE_KEY_MODEL) || 'gemini-2.5-flash';
+      const btn = document.getElementById('btnProcessAll');
+      btn.disabled = true;
+
+      for (let i = 0; i < selectedFiles.length; i++) {
+        const item = selectedFiles[i];
+        if (item.status === 'done') continue;
+
+        item.status = 'processing';
+        renderFileQueue();
+
+        try {
+          const rawText = await extractTextFromPDF(item.file);
+          document.getElementById('rawTextPreview').value = rawText || '[File PDF dạng ảnh scan - không có lớp văn bản text]';
+
+          let record;
+          if (apiKey) {
+            document.getElementById('extractModeBadge').textContent = `AI (${model})`;
+            document.getElementById('extractModeBadge').className = 'text-[11px] px-2 py-0.5 rounded bg-blue-100 text-blue-700 font-medium';
+            record = await parseWithGemini(item.file, apiKey, model);
+          } else {
+            document.getElementById('extractModeBadge').textContent = 'Offline Regex';
+            document.getElementById('extractModeBadge').className = 'text-[11px] px-2 py-0.5 rounded bg-amber-100 text-amber-700 font-medium';
+            record = parseWithRegex(rawText, item.file.name);
+          }
+
+          record.file_name = item.file.name;
+          extractedRecords.push(record);
+          persistRecords();
+          item.status = 'done';
+        } catch (err) {
+          console.error(err);
+          item.status = 'error';
+          alert(`Lỗi xử lý file "${item.file.name}": ${err.message}`);
+        }
+
+        renderFileQueue();
+        renderTable();
+      }
+
+      btn.disabled = false;
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('resultTableBody');
+      document.getElementById('rowCountBadge').textContent = extractedRecords.length;
+
+      if (extractedRecords.length === 0) {
+        tbody.innerHTML = `
+          <tr id="emptyRow">
+            <td colspan="9" class="p-8 text-center text-slate-400">
+              Chưa có dữ liệu văn bản đến. Hãy tải file PDF lên và nhấn <strong>Trích xuất thông tin</strong>.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = extractedRecords.map((row, idx) => `
+        <tr class="hover:bg-blue-50/40 transition">
+          <td class="p-2 text-center font-medium text-slate-500">${idx + 1}</td>
+          <td class="p-2"><div contenteditable="true" onblur="updateCell(${idx}, 'so_ky_hieu', this.innerText)" class="outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 rounded px-1 py-0.5 font-semibold text-blue-700">${escapeHtml(row.so_ky_hieu)}</div></td>
+          <td class="p-2"><div contenteditable="true" onblur="updateCell(${idx}, 'ngay_ban_hanh', this.innerText)" class="outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 rounded px-1 py-0.5">${escapeHtml(row.ngay_ban_hanh)}</div></td>
+          <td class="p-2"><div contenteditable="true" onblur="updateCell(${idx}, 'co_quan_ban_hanh', this.innerText)" class="outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 rounded px-1 py-0.5">${escapeHtml(row.co_quan_ban_hanh)}</div></td>
+          <td class="p-2"><div contenteditable="true" onblur="updateCell(${idx}, 'loai_van_ban', this.innerText)" class="outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 rounded px-1 py-0.5">${escapeHtml(row.loai_van_ban)}</div></td>
+          <td class="p-2"><div contenteditable="true" onblur="updateCell(${idx}, 'trich_yeu', this.innerText)" class="outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 rounded px-1 py-0.5">${escapeHtml(row.trich_yeu)}</div></td>
+          <td class="p-2"><div contenteditable="true" onblur="updateCell(${idx}, 'nguoi_ky', this.innerText)" class="outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 rounded px-1 py-0.5">${escapeHtml(row.nguoi_ky)}</div></td>
+          <td class="p-2"><div contenteditable="true" onblur="updateCell(${idx}, 'noi_nhan', this.innerText)" class="outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 rounded px-1 py-0.5">${escapeHtml(row.noi_nhan)}</div></td>
+          <td class="p-2 text-center">
+            <button onclick="deleteRow(${idx})" class="text-slate-400 hover:text-red-600 transition" title="Xóa dòng">
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function updateCell(idx, key, val) {
+      extractedRecords[idx][key] = val.trim();
+      persistRecords();
+    }
+
+    function deleteRow(idx) {
+      extractedRecords.splice(idx, 1);
+      persistRecords();
+      renderTable();
+    }
+
+    function addManualRow() {
+      extractedRecords.push({
+        so_ky_hieu: '',
+        ngay_ban_hanh: '',
+        co_quan_ban_hanh: '',
+        loai_van_ban: 'Công văn',
+        trich_yeu: '',
+        nguoi_ky: '',
+        noi_nhan: ''
+      });
+      persistRecords();
+      renderTable();
+    }
+
+    function clearAllRecords() {
+      if (extractedRecords.length === 0) return;
+      if (confirm('Bạn có chắc muốn xóa toàn bộ dữ liệu đang hiển thị trong bảng không?')) {
+        extractedRecords = [];
+        persistRecords();
+        renderTable();
+      }
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    // Đẩy dữ liệu lên Google Sheets qua Apps Script Web App
+    async function syncToGoogleSheets() {
+      const sheetsUrl = localStorage.getItem(STORAGE_KEY_SHEETS)?.trim();
+      if (!sheetsUrl) {
+        alert('Bạn chưa cấu hình URL Google Apps Script Web App. Vui lòng nhấn nút "Cấu hình API & Google Sheets" ở góc trên để dán link.');
+        toggleConfigModal();
+        return;
+      }
+
+      if (extractedRecords.length === 0) {
+        alert('Chưa có dữ liệu văn bản đến để lưu!');
+        return;
+      }
+
+      const btn = document.getElementById('btnSyncSheets');
+      const originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang gửi...';
+
+      try {
+        // Dùng text/plain để tránh preflight CORS của trình duyệt với Apps Script
+        await fetch(sheetsUrl, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ records: extractedRecords })
+        });
+
+        alert(`Đã gửi ${extractedRecords.length} dòng văn bản đến sang Google Sheets! Vui lòng kiểm tra bảng tính của bạn.`);
+      } catch (err) {
+        console.error(err);
+        alert('Có lỗi khi gửi dữ liệu lên Google Sheets: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+      }
+    }
+
+    // Xuất ra file Excel (.xlsx)
+    function exportToExcel() {
+      if (extractedRecords.length === 0) {
+        alert('Chưa có dữ liệu để xuất Excel!');
+        return;
+      }
+
+      const worksheetData = extractedRecords.map((r, i) => ({
+        'STT': i + 1,
+        'Số / Ký hiệu': r.so_ky_hieu || '',
+        'Ngày ban hành': r.ngay_ban_hanh || '',
+        'Cơ quan ban hành': r.co_quan_ban_hanh || '',
+        'Loại văn bản': r.loai_van_ban || '',
+        'Trích yếu nội dung': r.trich_yeu || '',
+        'Người ký': r.nguoi_ky || '',
+        'Nơi nhận / Xử lý': r.noi_nhan || ''
+      }));
+
+      const ws = XLSX.utils.json_to_sheet(worksheetData);
+      ws['!cols'] = [
+        { wch: 6 },
+        { wch: 18 },
+        { wch: 15 },
+        { wch: 28 },
+        { wch: 16 },
+        { wch: 45 },
+        { wch: 22 },
+        { wch: 25 }
+      ];
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'So_Van_Ban_Den');
+      const today = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `So_Van_Ban_Den_${today}.xlsx`);
+    }
+
+    initApp();
+  </script>
+</body>
+</html>
